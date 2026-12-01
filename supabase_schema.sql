@@ -186,3 +186,25 @@ drop policy if exists "authenticated users can insert operation logs" on public.
 create policy "authenticated users can insert operation logs"
   on public.operation_logs for insert to authenticated
   with check (user_id = auth.uid());
+
+-- 権限（role）は本人が書き換えられないようにする。
+-- 「自分の profiles は更新できる」ポリシーのままだと、API から role を 'admin' に変えられてしまうため。
+-- ログイン中のユーザー（authenticated）からの変更だけを拒否するので、
+-- SQL Editor やダッシュボードからは今まで通り変更できる。
+create or replace function public.prevent_role_change()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.role is distinct from old.role and auth.role() = 'authenticated' then
+    raise exception 'role は変更できません';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_role_guard on public.profiles;
+create trigger profiles_role_guard
+  before update on public.profiles
+  for each row execute procedure public.prevent_role_change();

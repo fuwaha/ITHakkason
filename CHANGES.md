@@ -140,3 +140,14 @@ HTML・CSS・JS のみ修正。README.md / schema.sql / seed_users.sql は変更
 - 「パスワードを忘れた場合」の案内（管理者に再設定を依頼）
 - スマホで入力欄を押したときに画面が拡大されないよう、入力欄の文字を 16px に
 - 新しいファイル：js/register.js
+
+---
+
+# 公開と Supabase の移行（2026-12-01）
+
+- GitHub Pages で公開（<https://fuwaha.github.io/ITHakkason/>）
+- Supabase を新しいプロジェクトに作り直し、`js/supabase.js` の接続先（Project URL・Publishable key）を変更。前のプロジェクトのデータは移していない
+- 新規登録を Supabase につないだ（js/auth.js）。登録すると一般ユーザーになる。メール確認ありの設定なら確認メールを送ってログイン画面に戻り、なしの設定なら登録と同時にログインする
+  - 重複チェックをサンプルデータ（seed.js）との照合から、Supabase の結果を見る形に変更
+- 権限（role）を本人が書き換えられないようにした（supabase_schema.sql の `prevent_role_change` 関数と `profiles_role_guard` トリガー）。今までは API から自分を admin にできた
+- README.md を今の構成（GitHub Pages ＋ Supabase）に合わせて書き直し

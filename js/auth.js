@@ -70,6 +70,16 @@ export function updateAuthView() {
   if (!user) ($("#loginEmail")?.value ? $("#loginPassword") : $("#loginEmail"))?.focus();
 }
 
+// 新規登録で Supabase から返ってきたエラーを、画面に出す文言に直す
+function signUpErrorMessage(error) {
+  const message = error.message ?? "";
+  if (/already registered|already exists/i.test(message)) return "このメールアドレスはすでに登録されています。";
+  if (/signups? not allowed|signup.*disabled/i.test(message)) return "現在、新規登録を受け付けていません。";
+  if (/rate limit/i.test(message)) return "登録の試行が多すぎます。しばらく待ってからもう一度お試しください。";
+  if (/invalid.*email|email.*invalid/i.test(message)) return "メールアドレスの形式が正しくありません。";
+  return `アカウントを登録できませんでした: ${message}`;
+}
+
 function showLoginError(message) {
   const element = $("#loginError");
   element.textContent = message;
@@ -156,6 +166,7 @@ $("#loginForm").addEventListener("submit", async (event) => {
 
   const email = $("#loginEmail").value.trim().toLowerCase();
   const password = $("#loginPassword").value;
+  let registeredUser = null; // 新規登録と同時にログインできたときのユーザー
 
   if (authMode === "register") {
     const name = $("#loginName")?.value.trim() ?? "";
@@ -164,24 +175,46 @@ $("#loginForm").addEventListener("submit", async (event) => {
       return showLoginError("パスワードは8文字以上で、英字と数字を両方含めてください。");
     }
     if (password !== confirmInput.value) return showLoginError("確認用のパスワードが一致しません。");
-    if (state.users.some((item) => item.email === email)) {
-      return showLoginError("このメールアドレスはすでに登録されています。");
-    }
+
+    // Supabase にアカウントを作る（氏名は profiles に入る。権限は必ず「一般ユーザー」から始まる）
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { name },
+        emailRedirectTo: location.origin + location.pathname, // 確認メールのリンクを開いたときに戻ってくる場所
+      },
+    });
+    if (error) return showLoginError(signUpErrorMessage(error));
+    // メール確認が有効なときは、登録済みのアドレスでもエラーにならず identities が空で返ってくる
+    if (data.user?.identities?.length === 0) return showLoginError("このメールアドレスはすでに登録されています。");
 
     $("#loginPassword").value = "";
+    confirmInput.value = "";
+    if (!data.session) {
+      // メール確認が必要な設定のとき：確認が済むまではログインできない
+      setAuthMode("login");
+      $("#loginEmail").value = email;
+      return notify("確認メールを送りました。メール内のリンクを開いてから、ログインしてください。");
+    }
+    // メール確認が不要な設定のとき：登録と同時にログイン済みになるので、そのまま下のログイン後の処理へ進む
     setAuthMode("login");
-    return notify("アカウント登録は準備中です。アカウントが必要な場合は、管理者に作成を依頼してください。");
+    registeredUser = data.user;
   }
 
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) {
-    return showLoginError("メールアドレスまたはパスワードが違います。");
+  let user = registeredUser;
+  if (!user) {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) {
+      return showLoginError("メールアドレスまたはパスワードが違います。");
+    }
+    user = data.user;
   }
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("id, name, role")
-    .eq("id", data.user.id)
+    .eq("id", user.id)
     .single();
   if (profileError) {
     return showLoginError("ユーザー情報を取得できませんでした。");
@@ -195,7 +228,7 @@ $("#loginForm").addEventListener("submit", async (event) => {
 
   authenticatedUser = {
     ...profile,
-    email: data.user.email,
+    email: user.email,
     status: "active",
   };
   $("#loginPassword").value = "";
